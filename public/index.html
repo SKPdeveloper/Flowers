@@ -1,0 +1,2749 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Квіткова Лавка</title>
+    <link rel="stylesheet" href="/styles.css">
+    <!-- Socket.IO для чату -->
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+</head>
+<body>
+    <div id="app">
+        <!-- Шапка сайту -->
+        <header class="header">
+            <div class="container header-container">
+                <div class="logo-container">
+                    <div class="logo">
+                        <a href="#" data-page="home">
+                            <img id="logo-image" src="/logo.png" alt="Квіткова Лавка">
+                        </a>
+                    </div>
+                </div>
+
+                <button class="menu-toggle" id="menuToggle">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </button>
+
+                <nav class="nav" id="mainNav">
+                    <ul class="nav-list">
+                        <li class="nav-item">
+                            <a href="#" data-page="home">Головна</a>
+                        </li>
+                        <li class="nav-item">
+                            <a href="#" data-page="products">Каталог</a>
+                        </li>
+                        <!-- Динамічні елементи меню додаються через JavaScript -->
+                        <li class="nav-item auth-item" id="loginMenuItem">
+                            <a href="#" data-page="login">Вхід</a>
+                        </li>
+                        <li class="nav-item auth-item" id="registerMenuItem">
+                            <a href="#" data-page="register">Реєстрація</a>
+                        </li>
+                    </ul>
+                </nav>
+            </div>
+        </header>
+
+        <!-- Головний контент -->
+        <main class="main-content" id="mainContent">
+            <!-- Контент буде додаватися динамічно через JavaScript -->
+            <div class="loading">Завантаження...</div>
+        </main>
+
+        <!-- Підвал сайту -->
+        <footer class="footer">
+            <div class="container">
+                <div class="footer-content">
+                    <div class="footer-section">
+                        <h3>Квіткова Лавка</h3>
+                        <p>Ваш надійний партнер у світі квітів.</p>
+                        <p>Ми допоможемо зробити будь-який день особливим!</p>
+                    </div>
+
+                    <div class="footer-section">
+                        <h3>Контакти</h3>
+                        <p>Телефон: +380 50 123 4567</p>
+                        <p>Email: info@flower-shop.ua</p>
+                        <p>Адреса: м. Київ, вул. Квіткова, 12</p>
+                    </div>
+
+                    <div class="footer-section">
+                        <h3>Соціальні мережі</h3>
+                        <div class="social-links">
+                            <a href="#" class="social-link">Facebook</a>
+                            <a href="#" class="social-link">Instagram</a>
+                            <a href="#" class="social-link">Telegram</a>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="footer-bottom">
+                    <p>&copy; <span id="currentYear"></span> Квіткова Лавка. Усі права захищені.</p>
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <script>
+        // Основні налаштування
+        const API_URL = 'http://localhost:3001/api';
+        let currentUser = null;
+        let token = localStorage.getItem('token');
+        let socket = null;
+        let currentPage = 'home';
+        let cartItems = JSON.parse(localStorage.getItem('cart') || '[]');
+
+        // Елементи DOM
+        const mainContent = document.getElementById('mainContent');
+        const mainNav = document.getElementById('mainNav');
+        const menuToggle = document.getElementById('menuToggle');
+        const currentYearElement = document.getElementById('currentYear');
+        const loginMenuItem = document.getElementById('loginMenuItem');
+        const registerMenuItem = document.getElementById('registerMenuItem');
+
+        // Встановлюємо поточний рік у футері
+        currentYearElement.textContent = new Date().getFullYear();
+
+        // Ініціалізація додатку
+        document.addEventListener('DOMContentLoaded', () => {
+            // Ініціалізуємо меню
+            initMenu();
+
+            // Перевіряємо автентифікацію
+            checkAuth();
+
+            // Додаємо обробники подій
+            addEventListeners();
+
+            // Завантажуємо початкову сторінку
+            loadPage(getInitialPage());
+        });
+
+        // Функція для ініціалізації меню
+        function initMenu() {
+            menuToggle.addEventListener('click', () => {
+                mainNav.classList.toggle('open');
+            });
+
+            // Закриваємо меню при кліку за його межами
+            document.addEventListener('click', (e) => {
+                if (!mainNav.contains(e.target) && !menuToggle.contains(e.target) && mainNav.classList.contains('open')) {
+                    mainNav.classList.remove('open');
+                }
+            });
+        }
+
+        // Функція для перевірки автентифікації
+        async function checkAuth() {
+            if (token) {
+                try {
+                    const response = await fetch(`${API_URL}/me`, {
+                        headers: {
+                            'Authorization': `Bearer ${token}`
+                        }
+                    });
+
+                    if (response.ok) {
+                        currentUser = await response.json();
+                        initSocket();
+                        updateAuthUI();
+                    } else {
+                        token = null;
+                        localStorage.removeItem('token');
+                        updateAuthUI();
+                    }
+                } catch (error) {
+                    console.error('Помилка при перевірці автентифікації:', error);
+                    token = null;
+                    localStorage.removeItem('token');
+                    updateAuthUI();
+                }
+            } else {
+                updateAuthUI();
+            }
+        }
+
+        // Функція для ініціалізації сокету
+        function initSocket() {
+            if (token && !socket) {
+                socket = io('http://localhost:3001');
+                socket.emit('authenticate', token);
+
+                // Обробка повідомлень
+                socket.on('message', (message) => {
+                    // Додаємо нове повідомлення до чату, якщо сторінка чату відкрита
+                    if (currentPage === 'chat') {
+                        appendMessage(message);
+                    } else {
+                        // Можна додати сповіщення про нове повідомлення
+                        console.log('Нове повідомлення:', message);
+                    }
+                });
+
+                // Обробка непрочитаних повідомлень
+                socket.on('unread_messages', (messages) => {
+                    console.log('Отримано непрочитані повідомлення:', messages);
+                    // Можна додати сповіщення або індикатор непрочитаних повідомлень
+                });
+
+                // Обробка помилок
+                socket.on('error', (error) => {
+                    console.error('Помилка сокета:', error);
+                    alert(`Помилка підключення до чату: ${error.message}`);
+                });
+            }
+        }
+
+        // Функція для оновлення інтерфейсу відповідно до статусу автентифікації
+        function updateAuthUI() {
+            const navList = document.querySelector('.nav-list');
+
+            // Видаляємо всі елементи меню, які стосуються автентифікації
+            document.querySelectorAll('.auth-item, .user-item').forEach(item => {
+                item.remove();
+            });
+
+            if (currentUser) {
+                // Додаємо пункти меню для автентифікованих користувачів
+                let menuItems = '';
+
+                if (currentUser.role === 'client') {
+                    const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0);
+                    menuItems += `
+                                <li class="nav-item user-item">
+                                    <a href="#" data-page="cart">Кошик ${cartCount > 0 ? `<span class="cart-badge">${cartCount}</span>` : ''}</a>
+                                </li>
+                            `;
+                }
+
+                menuItems += `
+                            <li class="nav-item user-item">
+                                <a href="#" data-page="profile">Профіль</a>
+                            </li>
+                            <li class="nav-item user-item">
+                                <a href="#" data-page="orders">Замовлення</a>
+                            </li>
+                            <li class="nav-item user-item">
+                                <a href="#" data-page="chat">Чат</a>
+                            </li>
+                        `;
+
+                if (currentUser.role === 'manager') {
+                    menuItems += `
+                                <li class="nav-item user-item dropdown">
+                                    <span class="dropdown-toggle">Адмін</span>
+                                    <ul class="dropdown-menu">
+                                        <li><a href="#" data-page="admin-products">Товари</a></li>
+                                        <li><a href="#" data-page="admin-categories">Категорії</a></li>
+                                        <li><a href="#" data-page="admin-users">Користувачі</a></li>
+                                    </ul>
+                                </li>
+                            `;
+                }
+
+                menuItems += `
+                            <li class="nav-item user-item">
+                                <a href="#" id="logoutBtn">Вихід</a>
+                            </li>
+                        `;
+
+                navList.insertAdjacentHTML('beforeend', menuItems);
+
+                // Додаємо обробник для кнопки виходу
+                document.getElementById('logoutBtn').addEventListener('click', (e) => {
+                    e.preventDefault();
+                    logout();
+                });
+            } else {
+                // Додаємо пункти меню для неавтентифікованих користувачів
+                const menuItems = `
+                            <li class="nav-item auth-item">
+                                <a href="#" data-page="login">Вхід</a>
+                            </li>
+                            <li class="nav-item auth-item">
+                                <a href="#" data-page="register">Реєстрація</a>
+                            </li>
+                        `;
+                navList.insertAdjacentHTML('beforeend', menuItems);
+            }
+
+            // Оновлюємо обробники подій для нових елементів меню
+            addEventListeners();
+        }
+
+        // Функція додавання обробників подій
+        function addEventListeners() {
+            // Обробники для навігації
+            document.querySelectorAll('a[data-page]').forEach(link => {
+                link.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const page = e.currentTarget.getAttribute('data-page');
+                    loadPage(page);
+                });
+            });
+        }
+
+        // Функція виходу з аккаунту
+        function logout() {
+            token = null;
+            currentUser = null;
+            localStorage.removeItem('token');
+
+            if (socket) {
+                socket.disconnect();
+                socket = null;
+            }
+
+            updateAuthUI();
+            loadPage('home');
+        }
+
+        // Функція визначення початкової сторінки
+        function getInitialPage() {
+            // Тут можна додати логіку роботи з URL якщо потрібно
+            return 'home';
+        }
+
+        // Функція завантаження сторінки
+        function loadPage(page) {
+            currentPage = page;
+            mainContent.innerHTML = '<div class="loading">Завантаження...</div>';
+
+            switch (page) {
+                case 'home':
+                    loadHomePage();
+                    break;
+                case 'products':
+                    loadProductsPage();
+                    break;
+                case 'login':
+                    loadLoginPage();
+                    break;
+                case 'register':
+                    loadRegisterPage();
+                    break;
+                case 'cart':
+                    if (currentUser && currentUser.role === 'client') {
+                        loadCartPage();
+                    } else {
+                        loadLoginPage();
+                    }
+                    break;
+                case 'profile':
+                    if (currentUser) {
+                        loadProfilePage();
+                    } else {
+                        loadLoginPage();
+                    }
+                    break;
+                case 'orders':
+                    if (currentUser) {
+                        loadOrdersPage();
+                    } else {
+                        loadLoginPage();
+                    }
+                    break;
+                case 'chat':
+                    if (currentUser) {
+                        loadChatPage();
+                    } else {
+                        loadLoginPage();
+                    }
+                    break;
+                case 'admin-products':
+                    if (currentUser && currentUser.role === 'manager') {
+                        loadAdminProductsPage();
+                    } else {
+                        loadHomePage();
+                    }
+                    break;
+                case 'admin-categories':
+                    if (currentUser && currentUser.role === 'manager') {
+                        loadAdminCategoriesPage();
+                    } else {
+                        loadHomePage();
+                    }
+                    break;
+                case 'admin-users':
+                    if (currentUser && currentUser.role === 'manager') {
+                        loadAdminUsersPage();
+                    } else {
+                        loadHomePage();
+                    }
+                    break;
+                default:
+                    if (page.startsWith('product-')) {
+                        const productId = page.split('-')[1];
+                        loadProductDetailPage(productId);
+                    } else {
+                        loadNotFoundPage();
+                    }
+            }
+        }
+
+        // Функція для завантаження головної сторінки
+        async function loadHomePage() {
+            try {
+                // Завантажуємо категорії та популярні товари
+                const [categoriesResponse, featuredProductsResponse] = await Promise.all([
+                    fetch(`${API_URL}/categories`),
+                    fetch(`${API_URL}/products?limit=6`)
+                ]);
+
+                const categories = await categoriesResponse.json();
+                const featuredProducts = await featuredProductsResponse.json();
+
+                const html = `
+                            <div class="home-page">
+                                <section class="hero">
+                                    <div class="container">
+                                        <div class="hero-content">
+                                            <h1>Ласкаво просимо до Квіткової Лавки</h1>
+                                            <p>Тут ви знайдете найкращі квіти для будь-якого випадку</p>
+                                            <a href="#" class="btn btn-primary" data-page="products">Переглянути каталог</a>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <section class="categories section">
+                                    <div class="container">
+                                        <h2 class="section-title">Категорії</h2>
+                                        <div class="categories-grid">
+                                            ${categories.map(category => `
+                                                <div class="category-card">
+                                                    <a href="#" data-category="${category.id}" class="category-link">
+                                                        <div class="category-image">
+                                                            <img src="${category.image || 'https://via.placeholder.com/300'}" alt="${category.name}">
+                                                        </div>
+                                                        <h3 class="category-name">${category.name}</h3>
+                                                    </a>
+                                                </div>
+                                            `).join('')}
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <section class="featured-products section">
+                                    <div class="container">
+                                        <h2 class="section-title">Популярні товари</h2>
+                                        <div class="products-grid">
+                                            ${featuredProducts.map(product => `
+                                                <div class="product-card">
+                                                    <a href="#" data-product="${product.id}" class="product-link">
+                                                        <div class="product-image">
+                                                            <img src="${product.image || 'https://via.placeholder.com/300'}" alt="${product.name}">
+                                                        </div>
+                                                        <div class="product-info">
+                                                            <h3 class="product-name">${product.name}</h3>
+                                                            <p class="product-price">${product.price.toFixed(2)} грн</p>
+                                                        </div>
+                                                    </a>
+                                                </div>
+                                            `).join('')}
+                                        </div>
+                                        <div class="text-center mt-4">
+                                            <a href="#" class="btn btn-secondary" data-page="products">Переглянути всі товари</a>
+                                        </div>
+                                    </div>
+                                </section>
+                            </div>
+                        `;
+
+                mainContent.innerHTML = html;
+
+                // Додаємо обробники подій для нових елементів
+                document.querySelectorAll('.category-link').forEach(link => {
+                    link.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        const categoryId = e.currentTarget.getAttribute('data-category');
+                        loadPage('products');
+                        // Встановлюємо фільтр за категорією після завантаження сторінки
+                        setTimeout(() => {
+                            const categorySelect = document.getElementById('category');
+                            if (categorySelect) {
+                                categorySelect.value = categoryId;
+                                categorySelect.dispatchEvent(new Event('change'));
+                            }
+                        }, 100);
+                    });
+                });
+
+                document.querySelectorAll('.product-link').forEach(link => {
+                    link.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        const productId = e.currentTarget.getAttribute('data-product');
+                        loadPage(`product-${productId}`);
+                    });
+                });
+
+                // Перепідключаємо обробники для навігації
+                addEventListeners();
+            } catch (error) {
+                console.error('Помилка при завантаженні головної сторінки:', error);
+                mainContent.innerHTML = '<div class="error">Помилка при завантаженні даних. Спробуйте пізніше.</div>';
+            }
+        }
+
+        // Функція для завантаження сторінки каталогу товарів
+        async function loadProductsPage() {
+            try {
+                // Отримуємо категорії для фільтрування
+                const categoriesResponse = await fetch(`${API_URL}/categories`);
+                const categories = await categoriesResponse.json();
+
+                // Відображаємо форму фільтрації та результати
+                const html = `
+                            <div class="catalog-page">
+                                <div class="container">
+                                    <h1 class="page-title">Каталог товарів</h1>
+
+                                    <div class="filters-panel">
+                                        <form class="search-form" id="searchForm">
+                                            <input type="text" name="search" id="searchInput" placeholder="Пошук товарів...">
+                                            <button type="submit" class="btn btn-primary">Пошук</button>
+                                        </form>
+
+                                        <div class="filter-controls">
+                                            <div class="filter-item">
+                                                <label for="category">Категорія:</label>
+                                                <select id="category" name="category">
+                                                    <option value="">Усі категорії</option>
+                                                    ${categories.map(category => `
+                                                        <option value="${category.id}">${category.name}</option>
+                                                    `).join('')}
+                                                </select>
+                                            </div>
+
+                                            <div class="filter-item">
+                                                <label for="sort">Сортування:</label>
+                                                <select id="sort" name="sort">
+                                                    <option value="newest">Найновіші</option>
+                                                    <option value="price_asc">Ціна: від низької до високої</option>
+                                                    <option value="price_desc">Ціна: від високої до низької</option>
+                                                    <option value="name_asc">Назва: А-Я</option>
+                                                    <option value="name_desc">Назва: Я-А</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div id="productsContainer" class="products-grid">
+                                        <div class="loading">Завантаження товарів...</div>
+                                    </div>
+                                </div>
+                            </div>
+                        `;
+
+                mainContent.innerHTML = html;
+
+                // Отримуємо контейнер для товарів
+                const productsContainer = document.getElementById('productsContainer');
+
+                // Функція для завантаження товарів з фільтрами
+                async function fetchProducts(filters = {}) {
+                    try {
+                        productsContainer.innerHTML = '<div class="loading">Завантаження товарів...</div>';
+
+                        const queryParams = new URLSearchParams();
+                        if (filters.category) queryParams.append('category', filters.category);
+                        if (filters.search) queryParams.append('search', filters.search);
+                        if (filters.sort) queryParams.append('sort', filters.sort);
+
+                        const response = await fetch(`${API_URL}/products?${queryParams.toString()}`);
+                        const products = await response.json();
+
+                        if (products.length === 0) {
+                            productsContainer.innerHTML = '<div class="no-results">Товари не знайдено</div>';
+                            return;
+                        }
+
+                        const productsHtml = products.map(product => `
+                                    <div class="product-card">
+                                        <a href="#" data-product="${product.id}" class="product-link">
+                                            <div class="product-image">
+                                                <img src="${product.image || 'https://via.placeholder.com/300'}" alt="${product.name}">
+                                            </div>
+                                            <div class="product-info">
+                                                <h3 class="product-name">${product.name}</h3>
+                                                <p class="product-price">${product.price.toFixed(2)} грн</p>
+                                                <p class="product-category">${product.category_name || 'Без категорії'}</p>
+                                            </div>
+                                        </a>
+                                    </div>
+                                `).join('');
+
+                        productsContainer.innerHTML = productsHtml;
+
+                        // Додаємо обробники подій для нових елементів
+                        document.querySelectorAll('.product-link').forEach(link => {
+                            link.addEventListener('click', (e) => {
+                                e.preventDefault();
+                                const productId = e.currentTarget.getAttribute('data-product');
+                                loadPage(`product-${productId}`);
+                            });
+                        });
+                    } catch (error) {
+                        console.error('Помилка при завантаженні товарів:', error);
+                        productsContainer.innerHTML = '<div class="error">Помилка при завантаженні товарів</div>';
+                    }
+                }
+
+                // Початкове завантаження товарів
+                fetchProducts();
+
+                // Додаємо обробники подій для фільтрів
+                document.getElementById('searchForm').addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    const search = document.getElementById('searchInput').value;
+                    const category = document.getElementById('category').value;
+                    const sort = document.getElementById('sort').value;
+                    fetchProducts({ search, category, sort });
+                });
+
+                document.getElementById('category').addEventListener('change', () => {
+                    const search = document.getElementById('searchInput').value;
+                    const category = document.getElementById('category').value;
+                    const sort = document.getElementById('sort').value;
+                    fetchProducts({ search, category, sort });
+                });
+
+                document.getElementById('sort').addEventListener('change', () => {
+                    const search = document.getElementById('searchInput').value;
+                    const category = document.getElementById('category').value;
+                    const sort = document.getElementById('sort').value;
+                    fetchProducts({ search, category, sort });
+                });
+
+            } catch (error) {
+                console.error('Помилка при завантаженні сторінки каталогу:', error);
+                mainContent.innerHTML = '<div class="error">Помилка при завантаженні каталогу</div>';
+            }
+        }
+        // Функція для додавання товару в кошик
+        function addToCart(product, quantity) {
+            // Перевіряємо, чи користувач авторизований
+            if (!currentUser) {
+                loadPage('login');
+                return;
+            }
+
+            // Перевіряємо, чи користувач є клієнтом
+            if (currentUser.role !== 'client') {
+                alert('Тільки клієнти можуть додавати товари в кошик');
+                return;
+            }
+
+            // Отримуємо поточний стан кошика з localStorage
+            const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+
+            // Перевіряємо, чи товар вже є в кошику
+            const existingItemIndex = cart.findIndex(item => item.product_id === product.id);
+
+            if (existingItemIndex !== -1) {
+                // Оновлюємо кількість, якщо товар вже є в кошику
+                cart[existingItemIndex].quantity += quantity;
+            } else {
+                // Додаємо новий товар
+                cart.push({
+                    product_id: product.id,
+                    name: product.name,
+                    price: product.price,
+                    image: product.image || 'https://via.placeholder.com/100',
+                    quantity: quantity
+                });
+            }
+
+            // Зберігаємо оновлений кошик
+            localStorage.setItem('cart', JSON.stringify(cart));
+
+            // Оновлюємо відображення кількості товарів у кошику в меню
+            updateCartBadge();
+
+            // Показуємо повідомлення користувачу
+            alert(`Товар "${product.name}" додано до кошика в кількості ${quantity} шт.`);
+        }
+
+        // Функція для оновлення відображення кількості товарів у кошику
+        function updateCartBadge() {
+            // Перевіряємо, чи користувач авторизований та є клієнтом
+            if (currentUser && currentUser.role === 'client') {
+                const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+                const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
+
+                // Знаходимо всі елементи з класом cart-badge
+                const cartBadges = document.querySelectorAll('.cart-badge');
+
+                // Оновлюємо їх вміст
+                cartBadges.forEach(badge => {
+                    if (totalItems > 0) {
+                        badge.textContent = totalItems;
+                        badge.style.display = 'inline-block';
+                    } else {
+                        badge.style.display = 'none';
+                    }
+                });
+            }
+        }
+
+        // Функція для завантаження сторінки товару
+        async function loadProductDetailPage(productId) {
+            try {
+                const mainContent = document.getElementById('mainContent');
+                mainContent.innerHTML = '<div class="loading">Завантаження...</div>';
+
+                // Спробуємо використати ендпоінт для отримання списку всіх товарів і знайти потрібний
+                const response = await fetch(`${API_URL}/products`);
+
+                if (!response.ok) {
+                    throw new Error(`Помилка запиту: ${response.status}`);
+                }
+
+                const products = await response.json();
+                const product = products.find(p => p.id == productId);
+
+                if (!product) {
+                    throw new Error('Товар не знайдено');
+                }
+
+                // Відображення деталей товару
+                const html = `
+            <div class="product-detail-page">
+                <div class="container">
+                    <h1 class="page-title">${product.name}</h1>
+                    <div class="product-detail">
+                        <div class="product-image">
+                            <img src="${product.image || 'https://via.placeholder.com/500'}" alt="${product.name}">
+                        </div>
+
+                        <div class="product-info">
+                            <h2 class="product-name">${product.name}</h2>
+                            <p class="product-price">${product.price.toFixed(2)} грн</p>
+                            <p class="product-category">Категорія: ${product.category_name || 'Без категорії'}</p>
+
+                            <div class="product-description">
+                                <h3>Опис</h3>
+                                <p>${product.description || 'Опис відсутній'}</p>
+                            </div>
+
+                            ${product.in_stock ? `
+                                <div class="product-actions">
+                                    <div class="quantity-control">
+                                        <label for="quantity">Кількість:</label>
+                                        <input type="number" id="quantity" min="1" value="1">
+                                    </div>
+
+                                    <button class="btn btn-primary btn-add-to-cart" id="addToCartBtn">
+                                        Додати до кошика
+                                    </button>
+                                </div>
+                            ` : `
+                                <div class="out-of-stock">
+                                    <p>Товар тимчасово відсутній</p>
+                                </div>
+                            `}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+
+                mainContent.innerHTML = html;
+
+                // Додаємо обробник події для кнопки "Додати до кошика"
+                if (product.in_stock) {
+                    document.getElementById('addToCartBtn').addEventListener('click', () => {
+                        if (!currentUser) {
+                            loadPage('login');
+                            return;
+                        }
+
+                        if (currentUser.role !== 'client') {
+                            alert('Тільки клієнти можуть додавати товари в кошик');
+                            return;
+                        }
+
+                        const quantity = parseInt(document.getElementById('quantity').value);
+                        if (isNaN(quantity) || quantity < 1) {
+                            alert('Будь ласка, вкажіть дійсну кількість');
+                            return;
+                        }
+
+                        // Додаємо товар до кошика
+                        addToCart(product, quantity);
+                    });
+                }
+
+                // Якщо користувач авторизований, окремо зберігаємо історію перегляду
+                if (token && currentUser && currentUser.role === 'client') {
+                    fetch(`${API_URL}/products/${productId}/view`, {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${token}`
+                        }
+                    }).catch(e => console.error('Помилка збереження історії:', e));
+                }
+
+                // Ініціалізуємо анімації та паралакс ефекти для сторінки
+                initPageAnimations();
+                handleParallax();
+
+            } catch (error) {
+                console.error('Помилка при завантаженні сторінки товару:', error);
+
+                // Відображаємо повідомлення про помилку
+                mainContent.innerHTML = `
+            <div class="container">
+                <div class="error-container" style="text-align: center; padding: 50px 20px;">
+                    <h2>Товар не знайдено або виникла помилка</h2>
+                    <p>На жаль, не вдалося завантажити дані про товар. Будь ласка, спробуйте пізніше.</p>
+                    <div style="margin-top: 30px;">
+                        <a href="#" class="btn btn-primary" onclick="loadPage('products'); return false;">Повернутися до каталогу</a>
+                    </div>
+                </div>
+            </div>
+        `;
+            }
+        }
+
+        
+
+        // Функція для завантаження сторінки "Не знайдено"
+        function loadNotFoundPage() {
+            const html = `
+                        <div class="not-found-page">
+                            <div class="container">
+                                <h1>404</h1>
+                                <h2>Сторінку не знайдено</h2>
+                                <p>Сторінка, яку ви шукаєте, не існує або була переміщена</p>
+                                <a href="#" class="btn btn-primary" data-page="home">На головну</a>
+                            </div>
+                        </div>
+                    `;
+
+            mainContent.innerHTML = html;
+            addEventListeners();
+        }
+
+        // Функція для завантаження сторінки входу
+        function loadLoginPage() {
+            const html = `
+                        <div class="auth-page">
+                            <div class="container">
+                                <div class="auth-form-container">
+                                    <h2>Вхід в аккаунт</h2>
+                                    <div id="loginError" class="alert alert-danger" style="display: none;"></div>
+                                    <form class="auth-form" id="loginForm">
+                                        <div class="form-group">
+                                            <label for="email">Email</label>
+                                            <input type="email" id="email" name="email" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="password">Пароль</label>
+                                            <input type="password" id="password" name="password" required>
+                                        </div>
+                                        <button type="submit" class="btn btn-primary w-100" id="loginBtn">Увійти</button>
+                                    </form>
+                                    <div class="auth-links">
+                                        <p>Немає аккаунту? <a href="#" data-page="register">Зареєструватися</a></p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                `;
+
+            mainContent.innerHTML = html;
+
+            // Додаємо обробник для форми входу
+            document.getElementById('loginForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+
+                const email = document.getElementById('email').value;
+                const password = document.getElementById('password').value;
+                const loginBtn = document.getElementById('loginBtn');
+                const loginError = document.getElementById('loginError');
+
+                loginBtn.disabled = true;
+                loginBtn.textContent = 'Завантаження...';
+                loginError.style.display = 'none';
+
+                try {
+                    const response = await fetch(`${API_URL}/login`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({ email, password })
+                    });
+
+                    const data = await response.json();
+
+                    if (response.ok) {
+                        token = data.token;
+                        localStorage.setItem('token', token);
+                        currentUser = data.user;
+
+                        initSocket();
+                        updateAuthUI();
+                        loadPage('home');
+                    } else {
+                        loginError.textContent = data.message || 'Помилка при вході. Перевірте введені дані.';
+                        loginError.style.display = 'block';
+                    }
+                } catch (error) {
+                    console.error('Помилка при вході:', error);
+                    loginError.textContent = 'Помилка при вході. Спробуйте пізніше.';
+                    loginError.style.display = 'block';
+                } finally {
+                    loginBtn.disabled = false;
+                    loginBtn.textContent = 'Увійти';
+                }
+            });
+
+            addEventListeners();
+        }
+
+        // Функція для завантаження сторінки реєстрації
+        function loadRegisterPage() {
+            const html = `
+                    <div class="auth-page">
+                        <div class="container">
+                            <div class="auth-form-container">
+                                <h2>Реєстрація</h2>
+                                <div id="registerError" class="alert alert-danger" style="display: none;"></div>
+                                <form class="auth-form" id="registerForm">
+                                    <div class="form-group">
+                                        <label for="reg-name">Ім'я</label>
+                                        <input type="text" id="reg-name" name="name" required>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="reg-email">Email</label>
+                                        <input type="email" id="reg-email" name="email" required>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="reg-password">Пароль</label>
+                                        <input type="password" id="reg-password" name="password" required>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="reg-confirm-password">Підтвердіть пароль</label>
+                                        <input type="password" id="reg-confirm-password" name="confirmPassword" required>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="reg-role">Роль</label>
+                                        <select id="reg-role" name="role">
+                                            <option value="client">Клієнт</option>
+                                            <option value="manager">Менеджер</option>
+                                        </select>
+                                    </div>
+                                    <button type="submit" class="btn btn-primary w-100" id="registerBtn">Зареєструватися</button>
+                                </form>
+                                <div class="auth-links">
+                                    <p>Вже є аккаунт? <a href="#" data-page="login">Увійти</a></p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+
+            mainContent.innerHTML = html;
+
+            // Додаємо обробник для форми реєстрації
+            document.getElementById('registerForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+
+                const name = document.getElementById('reg-name').value;
+                const email = document.getElementById('reg-email').value;
+                const password = document.getElementById('reg-password').value;
+                const confirmPassword = document.getElementById('reg-confirm-password').value;
+                const role = document.getElementById('reg-role').value;
+
+                const registerBtn = document.getElementById('registerBtn');
+                const registerError = document.getElementById('registerError');
+
+                // Перевірка валідності введених даних
+                if (password !== confirmPassword) {
+                    registerError.textContent = 'Паролі не співпадають';
+                    registerError.style.display = 'block';
+                    return;
+                }
+
+                registerBtn.disabled = true;
+                registerBtn.textContent = 'Завантаження...';
+                registerError.style.display = 'none';
+
+                try {
+                    const response = await fetch(`${API_URL}/register`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({ name, email, password, role })
+                    });
+
+                    const data = await response.json();
+
+                    if (response.ok) {
+                        token = data.token;
+                        localStorage.setItem('token', token);
+                        currentUser = data.user;
+
+                        initSocket();
+                        updateAuthUI();
+                        loadPage('home');
+                    } else {
+                        registerError.textContent = data.message || 'Помилка при реєстрації';
+                        registerError.style.display = 'block';
+                    }
+                } catch (error) {
+                    console.error('Помилка при реєстрації:', error);
+                    registerError.textContent = 'Помилка при реєстрації. Спробуйте пізніше.';
+                    registerError.style.display = 'block';
+                } finally {
+                    registerBtn.disabled = false;
+                    registerBtn.textContent = 'Зареєструватися';
+                }
+            });
+
+            addEventListeners();
+        }
+
+        // Функція для завантаження сторінки кошика
+        function loadCartPage() {
+            if (!currentUser || currentUser.role !== 'client') {
+                loadPage('login');
+                return;
+            }
+
+            // Оновлюємо дані кошика з localStorage
+            cartItems = JSON.parse(localStorage.getItem('cart') || '[]');
+
+            // Розраховуємо загальну вартість
+            const totalPrice = cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+
+            const html = `
+                    <div class="cart-page">
+                        <div class="container">
+                            <h1 class="page-title">Кошик</h1>
+                            <div id="cartError" class="alert alert-danger" style="display: none;"></div>
+
+                            ${cartItems.length === 0 ? `
+                                <div class="empty-cart">
+                                    <p>Ваш кошик порожній</p>
+                                    <a href="#" class="btn btn-primary" data-page="products">Перейти до каталогу</a>
+                                </div>
+                            ` : `
+                                <div class="cart-items">
+                                    ${cartItems.map((item, index) => `
+                                        <div class="cart-item" data-index="${index}">
+                                            <div class="item-image">
+                                                <img src="${item.image || 'https://via.placeholder.com/100'}" alt="${item.name}">
+                                            </div>
+                                            <div class="item-details">
+                                                <h3 class="item-name">${item.name}</h3>
+                                                <p class="item-price">${item.price.toFixed(2)} грн</p>
+                                            </div>
+                                            <div class="item-quantity">
+                                                <button class="btn btn-sm btn-outline decrease-quantity">-</button>
+                                                <span>${item.quantity}</span>
+                                                <button class="btn btn-sm btn-outline increase-quantity">+</button>
+                                            </div>
+                                            <div class="item-total">
+                                                <p>${(item.price * item.quantity).toFixed(2)} грн</p>
+                                            </div>
+                                            <button class="btn btn-sm btn-danger remove-item">Видалити</button>
+                                        </div>
+                                    `).join('')}
+                                </div>
+
+                                <div class="cart-summary">
+                                    <div class="cart-total">
+                                        <h3>Загальна сума:</h3>
+                                        <p>${totalPrice.toFixed(2)} грн</p>
+                                    </div>
+
+                                    <div class="cart-actions">
+                                        <button class="btn btn-outline" id="clearCartBtn">Очистити кошик</button>
+                                        <button class="btn btn-primary" id="checkoutBtn">Оформити замовлення</button>
+                                    </div>
+                                </div>
+                            `}
+                        </div>
+                    </div>
+                `;
+
+            mainContent.innerHTML = html;
+
+            if (cartItems.length > 0) {
+                // Обробники подій для кошика
+                document.querySelectorAll('.increase-quantity').forEach(button => {
+                    button.addEventListener('click', (e) => {
+                        const index = parseInt(e.target.closest('.cart-item').getAttribute('data-index'));
+                        updateCartItemQuantity(index, cartItems[index].quantity + 1);
+                    });
+                });
+
+                document.querySelectorAll('.decrease-quantity').forEach(button => {
+                    button.addEventListener('click', (e) => {
+                        const index = parseInt(e.target.closest('.cart-item').getAttribute('data-index'));
+                        if (cartItems[index].quantity > 1) {
+                            updateCartItemQuantity(index, cartItems[index].quantity - 1);
+                        }
+                    });
+                });
+
+                document.querySelectorAll('.remove-item').forEach(button => {
+                    button.addEventListener('click', (e) => {
+                        const index = parseInt(e.target.closest('.cart-item').getAttribute('data-index'));
+                        removeCartItem(index);
+                    });
+                });
+
+                document.getElementById('clearCartBtn').addEventListener('click', () => {
+                    clearCart();
+                });
+
+                document.getElementById('checkoutBtn').addEventListener('click', () => {
+                    checkout();
+                });
+            }
+
+            addEventListeners();
+        }
+
+        // Функція для оновлення кількості товару в кошику
+        function updateCartItemQuantity(index, newQuantity) {
+            if (newQuantity < 1) return;
+
+            cartItems[index].quantity = newQuantity;
+            localStorage.setItem('cart', JSON.stringify(cartItems));
+
+            // Перезавантажуємо сторінку кошика з оновленими даними
+            loadCartPage();
+        }
+
+        // Функція для видалення товару з кошика
+        function removeCartItem(index) {
+            cartItems.splice(index, 1);
+            localStorage.setItem('cart', JSON.stringify(cartItems));
+
+            // Перезавантажуємо сторінку кошика з оновленими даними
+            loadCartPage();
+
+            // Оновлюємо інтерфейс (відображення кількості товарів у меню)
+            updateAuthUI();
+        }
+
+        // Функція для очищення кошика
+        function clearCart() {
+            cartItems = [];
+            localStorage.setItem('cart', JSON.stringify(cartItems));
+
+            // Перезавантажуємо сторінку кошика з оновленими даними
+            loadCartPage();
+
+            // Оновлюємо інтерфейс
+            updateAuthUI();
+        }
+
+        // Функція для оформлення замовлення
+        async function checkout() {
+            if (cartItems.length === 0) {
+                document.getElementById('cartError').textContent = 'Кошик порожній';
+                document.getElementById('cartError').style.display = 'block';
+                return;
+            }
+
+            const checkoutBtn = document.getElementById('checkoutBtn');
+            const cartError = document.getElementById('cartError');
+
+            checkoutBtn.disabled = true;
+            checkoutBtn.textContent = 'Обробка...';
+            cartError.style.display = 'none';
+
+            try {
+                // Формуємо дані для створення замовлення
+                const totalPrice = cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+
+                const orderData = {
+                    products: cartItems.map(item => ({
+                        product_id: item.product_id,
+                        quantity: item.quantity,
+                        price: item.price
+                    })),
+                    total_price: totalPrice
+                };
+
+                // Створюємо замовлення
+                const orderResponse = await fetch(`${API_URL}/orders`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: JSON.stringify(orderData)
+                });
+
+                const orderResult = await orderResponse.json();
+
+                if (orderResponse.ok) {
+                    // Симуляція оплати
+                    const paymentResponse = await fetch(`${API_URL}/payments/simulate`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${token}`
+                        },
+                        body: JSON.stringify({
+                            payment_id: orderResult.payment_id,
+                            order_id: orderResult.order.id
+                        })
+                    });
+
+                    const paymentResult = await paymentResponse.json();
+
+                    if (paymentResponse.ok) {
+                        // Очищаємо кошик після успішного замовлення
+                        clearCart();
+
+                        // Показуємо повідомлення про успіх
+                        alert('Замовлення успішно оформлено та оплачено!');
+
+                        // Перенаправляємо на сторінку замовлень
+                        loadPage('orders');
+                    } else {
+                        throw new Error(paymentResult.message || 'Помилка при оплаті замовлення');
+                    }
+                } else {
+                    throw new Error(orderResult.message || 'Помилка при створенні замовлення');
+                }
+            } catch (error) {
+                console.error('Помилка при оформленні замовлення:', error);
+                cartError.textContent = error.message || 'Помилка при оформленні замовлення';
+                cartError.style.display = 'block';
+            } finally {
+                if (checkoutBtn) {
+                    checkoutBtn.disabled = false;
+                    checkoutBtn.textContent = 'Оформити замовлення';
+                }
+            }
+        }
+
+        // Функція для завантаження сторінки профілю
+        function loadProfilePage() {
+            if (!currentUser) {
+                loadPage('login');
+                return;
+            }
+
+            const html = `
+                    <div class="profile-page">
+                        <div class="container">
+                            <h1 class="page-title">Мій профіль</h1>
+
+                            <div class="profile-tabs">
+                                <div class="profile-tab active" data-tab="profile">Особисті дані</div>
+                                ${currentUser.role === 'client' ? `<div class="profile-tab" data-tab="history">Історія переглядів</div>` : ''}
+                            </div>
+
+                            <div class="profile-content">
+                                <div class="profile-tab-content active" id="profile-tab">
+                                    <div class="profile-form-container">
+                                        <div id="profileMessage" class="alert alert-success" style="display: none;"></div>
+                                        <div id="profileError" class="alert alert-danger" style="display: none;"></div>
+
+                                        <form class="profile-form" id="profileForm">
+                                            <div class="form-group">
+                                                <label for="profile-name">Ім'я</label>
+                                                <input type="text" id="profile-name" name="name" value="${currentUser.name || ''}">
+                                            </div>
+
+                                            <div class="form-group">
+                                                <label for="profile-email">Email</label>
+                                                <input type="email" id="profile-email" value="${currentUser.email || ''}" disabled>
+                                                <small class="form-text text-muted">Email не можна змінити</small>
+                                            </div>
+
+                                            <div class="form-group">
+                                                <label for="profile-phone">Телефон</label>
+                                                <input type="tel" id="profile-phone" name="phone" value="${currentUser.phone || ''}">
+                                            </div>
+
+                                            <div class="form-group">
+                                                <label for="profile-address">Адреса</label>
+                                                <textarea id="profile-address" name="address" rows="3">${currentUser.address || ''}</textarea>
+                                            </div>
+
+                                            <div class="form-group">
+                                                <label for="profile-password">Новий пароль</label>
+                                                <input type="password" id="profile-password" name="password">
+                                                <small class="form-text text-muted">Залиште пустим, якщо не хочете змінювати пароль</small>
+                                            </div>
+
+                                            <div class="form-group">
+                                                <label for="profile-confirm-password">Підтвердження нового пароля</label>
+                                                <input type="password" id="profile-confirm-password" name="confirmPassword">
+                                            </div>
+
+                                            <button type="submit" class="btn btn-primary" id="saveProfileBtn">Зберегти зміни</button>
+                                        </form>
+                                    </div>
+                                </div>
+
+                                <div class="profile-tab-content" id="history-tab" style="display: none;">
+                                    <h2>Історія переглядів</h2>
+                                    <div id="viewHistoryContainer">
+                                        <div class="loading">Завантаження історії переглядів...</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+
+            mainContent.innerHTML = html;
+
+            // Перемикання між вкладками
+            document.querySelectorAll('.profile-tab').forEach(tab => {
+                tab.addEventListener('click', (e) => {
+                    const tabName = e.currentTarget.getAttribute('data-tab');
+
+                    // Змінюємо активну вкладку
+                    document.querySelectorAll('.profile-tab').forEach(t => t.classList.remove('active'));
+                    e.currentTarget.classList.add('active');
+
+                    // Показуємо відповідний вміст
+                    document.querySelectorAll('.profile-tab-content').forEach(content => {
+                        content.style.display = 'none';
+                    });
+
+                    if (tabName === 'profile') {
+                        document.getElementById('profile-tab').style.display = 'block';
+                    } else if (tabName === 'history') {
+                        document.getElementById('history-tab').style.display = 'block';
+                        loadViewHistory();
+                    }
+                });
+            });
+
+            // Обробник форми профілю
+            document.getElementById('profileForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+
+                const name = document.getElementById('profile-name').value;
+                const phone = document.getElementById('profile-phone').value;
+                const address = document.getElementById('profile-address').value;
+                const password = document.getElementById('profile-password').value;
+                const confirmPassword = document.getElementById('profile-confirm-password').value;
+
+                const saveBtn = document.getElementById('saveProfileBtn');
+                const profileMessage = document.getElementById('profileMessage');
+                const profileError = document.getElementById('profileError');
+
+                // Перевірка паролів
+                if (password && password !== confirmPassword) {
+                    profileError.textContent = 'Паролі не співпадають';
+                    profileError.style.display = 'block';
+                    profileMessage.style.display = 'none';
+                    return;
+                }
+
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Збереження...';
+                profileError.style.display = 'none';
+                profileMessage.style.display = 'none';
+
+                try {
+                    // Формуємо дані для оновлення
+                    const updateData = { name, phone, address };
+                    if (password) {
+                        updateData.password = password;
+                    }
+
+                    const response = await fetch(`${API_URL}/users/profile`, {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${token}`
+                        },
+                        body: JSON.stringify(updateData)
+                    });
+
+                    const data = await response.json();
+
+                    if (response.ok) {
+                        // Оновлюємо дані користувача
+                        Object.assign(currentUser, updateData);
+
+                        // Очищаємо поля пароля
+                        document.getElementById('profile-password').value = '';
+                        document.getElementById('profile-confirm-password').value = '';
+
+                        // Показуємо повідомлення про успіх
+                        profileMessage.textContent = 'Профіль успішно оновлено';
+                        profileMessage.style.display = 'block';
+                    } else {
+                        throw new Error(data.message || 'Помилка при оновленні профілю');
+                    }
+                } catch (error) {
+                    console.error('Помилка при оновленні профілю:', error);
+                    profileError.textContent = error.message || 'Помилка при оновленні профілю';
+                    profileError.style.display = 'block';
+                } finally {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = 'Зберегти зміни';
+                }
+            });
+
+            addEventListeners();
+        }
+
+        // Функція для завантаження історії переглядів
+        async function loadViewHistory() {
+            if (!currentUser || currentUser.role !== 'client') return;
+
+            const viewHistoryContainer = document.getElementById('viewHistoryContainer');
+            viewHistoryContainer.innerHTML = '<div class="loading">Завантаження історії переглядів...</div>';
+
+            try {
+                const response = await fetch(`${API_URL}/view-history`, {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (!response.ok) {
+                    throw new Error('Помилка при завантаженні історії переглядів');
+                }
+
+                const viewHistory = await response.json();
+
+                if (viewHistory.length === 0) {
+                    viewHistoryContainer.innerHTML = '<p class="no-history">Ви ще не переглядали товари</p>';
+                    return;
+                }
+
+                const historyHtml = `
+                        <div class="products-grid">
+                            ${viewHistory.map(item => `
+                                <div class="product-card">
+                                    <a href="#" data-product="${item.product_id}" class="product-link">
+                                        <div class="product-image">
+                                            <img src="${item.image || 'https://via.placeholder.com/300'}" alt="${item.name}">
+                                        </div>
+                                        <div class="product-info">
+                                            <h3 class="product-name">${item.name}</h3>
+                                            <p class="product-price">${item.price.toFixed(2)} грн</p>
+                                            <p class="product-category">${item.category_name || 'Без категорії'}</p>
+                                            <p class="view-date">
+                                                Переглянуто: ${new Date(item.viewed_at).toLocaleString('uk-UA')}
+                                            </p>
+                                        </div>
+                                    </a>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `;
+
+                viewHistoryContainer.innerHTML = historyHtml;
+
+                // Додаємо обробники подій для посилань на товари
+                document.querySelectorAll('.product-link').forEach(link => {
+                    link.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        const productId = e.currentTarget.getAttribute('data-product');
+                        loadPage(`product-${productId}`);
+                    });
+                });
+
+            } catch (error) {
+                console.error('Помилка при завантаженні історії переглядів:', error);
+                viewHistoryContainer.innerHTML = '<div class="error">Помилка при завантаженні історії переглядів</div>';
+            }
+        }
+
+        // Функція для завантаження сторінки замовлень
+        async function loadOrdersPage() {
+            if (!currentUser) {
+                loadPage('login');
+                return;
+            }
+
+            const html = `
+        <div class="orders-page">
+            <div class="container">
+                <h1 class="page-title">
+                    ${currentUser.role === 'manager' ? 'Всі замовлення' : 'Мої замовлення'}
+                </h1>
+                <div id="ordersContainer">
+                    <div class="loading">Завантаження замовлень...</div>
+                </div>
+            </div>
+        </div>
+    `;
+
+            mainContent.innerHTML = html;
+
+            try {
+                const response = await fetch(`${API_URL}/orders`, {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (!response.ok) {
+                    throw new Error('Помилка при завантаженні замовлень');
+                }
+
+                const orders = await response.json();
+                const ordersContainer = document.getElementById('ordersContainer');
+
+                if (orders.length === 0) {
+                    ordersContainer.innerHTML = '<div class="no-orders">Замовлень не знайдено</div>';
+                    return;
+                }
+
+                const ordersHtml = `
+            <div class="orders-list">
+                ${orders.map(order => `
+                    <div class="order-card">
+                        <div class="order-header">
+                            <h3 class="order-id">
+                                Замовлення #${order.id}
+                            </h3>
+                            <span class="order-status ${getStatusClass(order.status)}">
+                                ${getStatusText(order.status)}
+                            </span>
+                        </div>
+                        
+                        <div class="order-info">
+                            <p class="order-date">
+                                Дата: ${new Date(order.created_at).toLocaleString('uk-UA')}
+                            </p>
+                            <p class="order-total">
+                                Сума: ${order.total_price.toFixed(2)} грн
+                            </p>
+                            
+                            ${currentUser.role === 'manager' ? `
+                                <p class="order-client">
+                                    Клієнт: ${order.user_name} (${order.user_email})
+                                </p>
+                                
+                                <div class="order-status-control">
+                                    <label>Змінити статус:</label>
+                                    <select class="status-select" data-order-id="${order.id}">
+                                        <option value="pending" ${order.status === 'pending' ? 'selected' : ''}>В обробці</option>
+                                        <option value="paid" ${order.status === 'paid' ? 'selected' : ''}>Оплачено</option>
+                                        <option value="shipped" ${order.status === 'shipped' ? 'selected' : ''}>Відправлено</option>
+                                        <option value="delivered" ${order.status === 'delivered' ? 'selected' : ''}>Доставлено</option>
+                                        <option value="cancelled" ${order.status === 'cancelled' ? 'selected' : ''}>Скасовано</option>
+                                    </select>
+                                </div>
+                            ` : ''}
+                        </div>
+                        
+                        <div class="order-items">
+                            <h4>Товари в замовленні:</h4>
+                            ${order.items && order.items.map(item => `
+                                <div class="order-item">
+                                    <div class="item-image">
+                                        <img src="${item.image || 'https://via.placeholder.com/50'}" alt="${item.name}">
+                                    </div>
+                                    <div class="item-info">
+                                        <h5 class="item-name">${item.name}</h5>
+                                        <p class="item-price">${item.price.toFixed(2)} грн x ${item.quantity}</p>
+                                    </div>
+                                    <div class="item-total">
+                                        ${(item.price * item.quantity).toFixed(2)} грн
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+
+                ordersContainer.innerHTML = ordersHtml;
+
+                // Додаємо обробники подій для зміни статусу замовлення (для менеджерів)
+                if (currentUser.role === 'manager') {
+                    document.querySelectorAll('.status-select').forEach(select => {
+                        select.addEventListener('change', async (e) => {
+                            const orderId = e.target.getAttribute('data-order-id');
+                            const newStatus = e.target.value;
+
+                            try {
+                                const response = await fetch(`${API_URL}/orders/${orderId}/status`, {
+                                    method: 'PUT',
+                                    headers: {
+                                        'Content-Type': 'application/json',
+                                        'Authorization': `Bearer ${token}`
+                                    },
+                                    body: JSON.stringify({ status: newStatus })
+                                });
+
+                                if (response.ok) {
+                                    // Оновлюємо сторінку замовлень
+                                    loadOrdersPage();
+                                } else {
+                                    const data = await response.json();
+                                    throw new Error(data.message || 'Помилка при оновленні статусу замовлення');
+                                }
+                            } catch (error) {
+                                alert(error.message);
+                            }
+                        });
+                    });
+                }
+
+            } catch (error) {
+                console.error('Помилка при завантаженні замовлень:', error);
+                document.getElementById('ordersContainer').innerHTML = `
+            <div class="error">Помилка при завантаженні замовлень: ${error.message}</div>
+        `;
+            }
+        }
+
+        // Функції для відображення статусу замовлення
+        function getStatusText(status) {
+            switch (status) {
+                case 'pending': return 'В обробці';
+                case 'paid': return 'Оплачено';
+                case 'shipped': return 'Відправлено';
+                case 'delivered': return 'Доставлено';
+                case 'cancelled': return 'Скасовано';
+                default: return 'Невідомий статус';
+            }
+        }
+
+        function getStatusClass(status) {
+            switch (status) {
+                case 'pending': return 'status-pending';
+                case 'paid': return 'status-paid';
+                case 'shipped': return 'status-shipped';
+                case 'delivered': return 'status-delivered';
+                case 'cancelled': return 'status-cancelled';
+                default: return '';
+            }
+        }
+
+        // Функція для завантаження сторінки чату
+        async function loadChatPage() {
+            if (!currentUser) {
+                loadPage('login');
+                return;
+            }
+
+            if (!socket && token) {
+                initSocket();
+            }
+
+            const html = `
+    <div class="chat-page">
+        <div class="container">
+            <h1 class="page-title">Чат</h1>
+            
+            <div class="chat-container">
+                <div class="chat-sidebar">
+                    <h3>Контакти</h3>
+                    <div id="contactsList">
+                        <div class="loading">Завантаження контактів...</div>
+                    </div>
+                </div>
+                
+                <div class="chat-main">
+                    <div class="chat-messages" id="chatMessages">
+                        <div class="no-contact-selected">
+                            <p>Оберіть контакт зі списку зліва, щоб почати спілкування</p>
+                        </div>
+                    </div>
+                    <div class="chat-input">
+                        <input type="text" id="messageInput" placeholder="Напишіть повідомлення..." disabled>
+                        <button id="sendMessageBtn" disabled>Надіслати</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    `;
+
+            mainContent.innerHTML = html;
+
+            try {
+                // Використовуємо новий ендпоінт спеціально для чату, без тире
+                console.log('Намагаємося отримати список користувачів для чату...');
+                const response = await fetch(`${API_URL}/chatusers`, {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                console.log('Статус відповіді:', response.status);
+
+                if (!response.ok) {
+                    throw new Error(`Помилка запиту: ${response.status}`);
+                }
+
+                const contacts = await response.json();
+                console.log('Отримано контакти для чату:', contacts);
+
+                const contactsList = document.getElementById('contactsList');
+
+                if (!contacts || contacts.length === 0) {
+                    contactsList.innerHTML = '<p class="no-contacts">Контактів не знайдено</p>';
+                    return;
+                }
+
+                const contactsHtml = `
+            <ul class="contacts-list">
+                ${contacts.map(contact => `
+                    <li class="contact-item" data-user-id="${contact.id}" data-user-name="${contact.name}">
+                        <div class="contact-info">
+                            <h4 class="contact-name">${contact.name}</h4>
+                            <p class="contact-email">${contact.email}</p>
+                        </div>
+                    </li>
+                `).join('')}
+            </ul>
+        `;
+
+                contactsList.innerHTML = contactsHtml;
+
+                // Додаємо обробники для вибору контакту
+                document.querySelectorAll('.contact-item').forEach(item => {
+                    item.addEventListener('click', (e) => {
+                        document.querySelectorAll('.contact-item').forEach(i => i.classList.remove('active'));
+                        e.currentTarget.classList.add('active');
+
+                        const userId = e.currentTarget.getAttribute('data-user-id');
+                        const userName = e.currentTarget.getAttribute('data-user-name');
+
+                        // Зберігаємо поточного співрозмовника
+                        currentChatPartner = {
+                            id: userId,
+                            name: userName
+                        };
+
+                        // Завантажуємо історію чату
+                        loadChatHistory(userId);
+
+                        // Активуємо поле введення
+                        document.getElementById('messageInput').disabled = false;
+                        document.getElementById('sendMessageBtn').disabled = false;
+                    });
+                });
+
+                // Налаштовуємо обробники для надсилання повідомлень
+                document.getElementById('sendMessageBtn').addEventListener('click', sendMessage);
+                document.getElementById('messageInput').addEventListener('keypress', (e) => {
+                    if (e.key === 'Enter') sendMessage();
+                });
+
+            } catch (error) {
+                console.error('Помилка при завантаженні чату:', error);
+                document.getElementById('contactsList').innerHTML = `
+            <div class="error">
+                <p>Помилка при завантаженні контактів: ${error.message}</p>
+                <button class="btn btn-primary" onclick="loadChatPage()">Спробувати знову</button>
+            </div>
+        `;
+            }
+        }
+
+        // Функція для завантаження історії чату з конкретним користувачем
+        function loadChatHistory(userId) {
+            if (!socket) {
+                console.error('Сокет не ініціалізовано');
+                return;
+            }
+
+            const chatMessages = document.getElementById('chatMessages');
+            chatMessages.innerHTML = '<div class="loading">Завантаження повідомлень...</div>';
+
+            // Запитуємо історію чату через сокет
+            socket.emit('get_chat_history', { receiver_id: userId });
+
+            // Обробник отримання історії чату
+            socket.once('chat_history', (messages) => {
+                displayChatMessages(messages);
+            });
+
+            // Обробник помилок
+            socket.once('error', (error) => {
+                chatMessages.innerHTML = `<div class="error">Помилка: ${error.message}</div>`;
+            });
+        }
+
+        // Функція для надсилання повідомлення
+        function sendMessage() {
+            if (!socket || !currentChatPartner) return;
+
+            const input = document.getElementById('messageInput');
+            const content = input.value.trim();
+
+            if (content) {
+                // Надсилаємо повідомлення через сокет
+                socket.emit('send_message', {
+                    receiver_id: currentChatPartner.id,
+                    content: content
+                });
+
+                // Очищаємо поле введення
+                input.value = '';
+            }
+        }
+
+        // Функція для відображення повідомлень чату
+        function displayChatMessages(messages) {
+            const chatMessages = document.getElementById('chatMessages');
+
+            if (!messages || messages.length === 0) {
+                chatMessages.innerHTML = '<div class="no-messages"><p>Немає повідомлень. Почніть розмову!</p></div>';
+                return;
+            }
+
+            const messagesHtml = messages.map(message => `
+        <div class="message ${message.sender_id == currentUser.id ? 'own-message' : 'other-message'}">
+            <div class="message-content">
+                ${message.content}
+            </div>
+            <div class="message-info">
+                <span class="message-time">
+                    ${new Date(message.created_at).toLocaleTimeString('uk-UA')}
+                </span>
+                ${message.sender_id == currentUser.id ? `
+                    <span class="message-status">
+                        ${message.read ? '✓✓' : '✓'}
+                    </span>
+                ` : ''}
+            </div>
+        </div>
+    `).join('');
+
+            chatMessages.innerHTML = messagesHtml;
+
+            // Прокручуємо до останнього повідомлення
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        // Функція для додавання нового повідомлення в чат
+        function appendMessage(message) {
+            // Перевіряємо, чи відноситься повідомлення до поточного чату
+            if (!currentChatPartner || (message.sender_id != currentUser.id && message.sender_id != currentChatPartner.id) &&
+                (message.receiver_id != currentUser.id && message.receiver_id != currentChatPartner.id)) {
+                return;
+            }
+
+            const chatMessages = document.getElementById('chatMessages');
+            if (!chatMessages) return;
+
+            // Якщо немає повідомлень, очищаємо контейнер
+            if (chatMessages.querySelector('.no-messages')) {
+                chatMessages.innerHTML = '';
+            }
+
+            const messageHtml = `
+        <div class="message ${message.sender_id == currentUser.id ? 'own-message' : 'other-message'}">
+            <div class="message-content">
+                ${message.content}
+            </div>
+            <div class="message-info">
+                <span class="message-time">
+                    ${new Date(message.created_at).toLocaleTimeString('uk-UA')}
+                </span>
+                ${message.sender_id == currentUser.id ? `
+                    <span class="message-status">
+                        ${message.read ? '✓✓' : '✓'}
+                    </span>
+                ` : ''}
+            </div>
+        </div>
+    `;
+
+            chatMessages.insertAdjacentHTML('beforeend', messageHtml);
+
+            // Прокручуємо до останнього повідомлення
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+
+            // Якщо повідомлення від іншого користувача, позначаємо його як прочитане
+            if (message.sender_id != currentUser.id && socket) {
+                socket.emit('mark_read', { message_ids: [message.id] });
+            }
+        }
+
+        
+        
+
+        // Функція для завантаження сторінки адміністрування товарів
+        async function loadAdminProductsPage() {
+            if (!currentUser || currentUser.role !== 'manager') {
+                loadPage('home');
+                return;
+            }
+
+            const html = `
+        <div class="admin-products-page">
+            <div class="container">
+                <div class="admin-header">
+                    <h1 class="page-title">Управління товарами</h1>
+                    <button class="btn btn-primary" id="addProductBtn">Додати товар</button>
+                </div>
+                
+                <div id="productsTableContainer">
+                    <div class="loading">Завантаження товарів...</div>
+                </div>
+                
+                <div id="productModal" class="modal" style="display: none;">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h2 id="productModalTitle">Додати товар</h2>
+                            <button class="close-btn" id="closeProductModal">&times;</button>
+                        </div>
+                        
+                        <form class="product-form" id="productForm">
+                            <input type="hidden" id="product-id">
+                            
+                            <div class="form-group">
+                                <label for="product-name">Назва</label>
+                                <input type="text" id="product-name" name="name" required>
+                            </div>
+                            
+                            <div class="form-group">
+                                <label for="product-description">Опис</label>
+                                <textarea id="product-description" name="description" rows="4"></textarea>
+                            </div>
+                            
+                            <div class="form-group">
+                                <label for="product-price">Ціна</label>
+                                <input type="number" id="product-price" name="price" step="0.01" min="0" required>
+                            </div>
+                            
+                            <div class="form-group">
+                                <label for="product-image">URL зображення</label>
+                                <input type="text" id="product-image" name="image">
+                            </div>
+                            
+                            <div class="form-group">
+                                <label for="product-category">Категорія</label>
+                                <select id="product-category" name="category_id">
+                                    <option value="">Виберіть категорію</option>
+                                </select>
+                            </div>
+                            
+                            <div class="form-check">
+                                <input type="checkbox" id="product-in-stock" name="in_stock" checked>
+                                <label for="product-in-stock">В наявності</label>
+                            </div>
+                            
+                            <div class="form-actions">
+                                <button type="button" class="btn btn-secondary" id="cancelProductBtn">Скасувати</button>
+                                <button type="submit" class="btn btn-primary" id="saveProductBtn">Створити</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+            mainContent.innerHTML = html;
+
+            // Завантажуємо категорії для форми
+            try {
+                const categoriesResponse = await fetch(`${API_URL}/categories`);
+                const categories = await categoriesResponse.json();
+
+                const categorySelect = document.getElementById('product-category');
+
+                categories.forEach(category => {
+                    const option = document.createElement('option');
+                    option.value = category.id;
+                    option.textContent = category.name;
+                    categorySelect.appendChild(option);
+                });
+            } catch (error) {
+                console.error('Помилка при завантаженні категорій:', error);
+            }
+
+            // Завантажуємо список товарів
+            loadProductsList();
+
+            // Додаємо обробники подій для модального вікна
+            const modal = document.getElementById('productModal');
+            const addProductBtn = document.getElementById('addProductBtn');
+            const closeProductModal = document.getElementById('closeProductModal');
+            const cancelProductBtn = document.getElementById('cancelProductBtn');
+            const productForm = document.getElementById('productForm');
+
+            addProductBtn.addEventListener('click', () => {
+                resetProductForm();
+                document.getElementById('productModalTitle').textContent = 'Додати товар';
+                document.getElementById('saveProductBtn').textContent = 'Створити';
+                modal.style.display = 'flex';
+            });
+
+            closeProductModal.addEventListener('click', () => {
+                modal.style.display = 'none';
+            });
+
+            cancelProductBtn.addEventListener('click', () => {
+                modal.style.display = 'none';
+            });
+
+            // Закриття модального вікна при кліку поза його межами
+            window.addEventListener('click', (e) => {
+                if (e.target === modal) {
+                    modal.style.display = 'none';
+                }
+            });
+
+            // Обробник відправки форми товару
+            productForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+
+                const productId = document.getElementById('product-id').value;
+                const name = document.getElementById('product-name').value;
+                const description = document.getElementById('product-description').value;
+                const price = parseFloat(document.getElementById('product-price').value);
+                const image = document.getElementById('product-image').value;
+                const category_id = document.getElementById('product-category').value;
+                const in_stock = document.getElementById('product-in-stock').checked;
+
+                const saveBtn = document.getElementById('saveProductBtn');
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Збереження...';
+
+                try {
+                    const method = productId ? 'PUT' : 'POST';
+                    const url = productId ? `${API_URL}/products/${productId}` : `${API_URL}/products`;
+
+                    const response = await fetch(url, {
+                        method,
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${token}`
+                        },
+                        body: JSON.stringify({
+                            name,
+                            description,
+                            price,
+                            image,
+                            category_id,
+                            in_stock
+                        })
+                    });
+
+                    if (!response.ok) {
+                        const data = await response.json();
+                        throw new Error(data.message || 'Помилка при збереженні товару');
+                    }
+
+                    // Закриваємо модальне вікно і оновлюємо список товарів
+                    modal.style.display = 'none';
+                    loadProductsList();
+
+                } catch (error) {
+                    console.error('Помилка при збереженні товару:', error);
+                    alert(error.message);
+                } finally {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = productId ? 'Оновити' : 'Створити';
+                }
+            });
+        }
+
+        // Функція для завантаження списку товарів (для адмін-панелі)
+        async function loadProductsList() {
+            const productsTableContainer = document.getElementById('productsTableContainer');
+
+            try {
+                const response = await fetch(`${API_URL}/products`, {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (!response.ok) {
+                    throw new Error('Помилка при завантаженні товарів');
+                }
+
+                const products = await response.json();
+
+                if (products.length === 0) {
+                    productsTableContainer.innerHTML = '<div class="no-items">Товари не знайдено</div>';
+                    return;
+                }
+
+                const tableHtml = `
+            <div class="admin-table-container">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Зображення</th>
+                            <th>Назва</th>
+                            <th>Категорія</th>
+                            <th>Ціна</th>
+                            <th>Наявність</th>
+                            <th>Дії</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${products.map(product => `
+                            <tr>
+                                <td>${product.id}</td>
+                                <td>
+                                    <img src="${product.image || 'https://via.placeholder.com/50'}" alt="${product.name}" class="table-image">
+                                </td>
+                                <td>${product.name}</td>
+                                <td>${product.category_name || 'Без категорії'}</td>
+                                <td>${product.price.toFixed(2)} грн</td>
+                                <td>
+                                    <span class="status ${product.in_stock ? 'status-active' : 'status-inactive'}">
+                                        ${product.in_stock ? 'В наявності' : 'Немає в наявності'}
+                                    </span>
+                                </td>
+                                <td>
+                                    <div class="table-actions">
+                                        <button class="btn btn-sm btn-edit" data-product-id="${product.id}">Редагувати</button>
+                                        <button class="btn btn-sm btn-delete" data-product-id="${product.id}">Видалити</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+                productsTableContainer.innerHTML = tableHtml;
+
+                // Додаємо обробники подій для кнопок редагування і видалення
+                document.querySelectorAll('.btn-edit').forEach(button => {
+                    button.addEventListener('click', async (e) => {
+                        const productId = e.target.getAttribute('data-product-id');
+                        await loadProductForEdit(productId);
+                    });
+                });
+
+                document.querySelectorAll('.btn-delete').forEach(button => {
+                    button.addEventListener('click', async (e) => {
+                        const productId = e.target.getAttribute('data-product-id');
+                        await deleteProduct(productId);
+                    });
+                });
+
+            } catch (error) {
+                console.error('Помилка при завантаженні товарів:', error);
+                productsTableContainer.innerHTML = `
+            <div class="error">Помилка при завантаженні товарів: ${error.message}</div>
+        `;
+            }
+        }
+
+        // Функція для завантаження товару для редагування
+        async function loadProductForEdit(productId) {
+            try {
+                const response = await fetch(`${API_URL}/products/${productId}`, {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (!response.ok) {
+                    throw new Error('Помилка при завантаженні товару');
+                }
+
+                const product = await response.json();
+
+                document.getElementById('product-id').value = product.id;
+                document.getElementById('product-name').value = product.name;
+                document.getElementById('product-description').value = product.description || '';
+                document.getElementById('product-price').value = product.price;
+                document.getElementById('product-image').value = product.image || '';
+                document.getElementById('product-category').value = product.category_id || '';
+                document.getElementById('product-in-stock').checked = product.in_stock;
+
+                document.getElementById('productModalTitle').textContent = 'Редагувати товар';
+                document.getElementById('saveProductBtn').textContent = 'Оновити';
+
+                document.getElementById('productModal').style.display = 'flex';
+
+            } catch (error) {
+                console.error('Помилка при завантаженні товару для редагування:', error);
+                alert(error.message);
+            }
+        }
+
+        // Функція для видалення товару
+        async function deleteProduct(productId) {
+            if (!confirm('Ви впевнені, що хочете видалити цей товар?')) {
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_URL}/products/${productId}`, {
+                    method: 'DELETE',
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (!response.ok) {
+                    const data = await response.json();
+                    throw new Error(data.message || 'Помилка при видаленні товару');
+                }
+
+                // Оновлюємо список товарів
+                loadProductsList();
+
+            } catch (error) {
+                console.error('Помилка при видаленні товару:', error);
+                alert(error.message);
+            }
+        }
+
+        // Функція для скидання форми товару
+        function resetProductForm() {
+            document.getElementById('product-id').value = '';
+            document.getElementById('product-name').value = '';
+            document.getElementById('product-description').value = '';
+            document.getElementById('product-price').value = '';
+            document.getElementById('product-image').value = '';
+            document.getElementById('product-category').value = '';
+            document.getElementById('product-in-stock').checked = true;
+        }
+
+        // Функція для завантаження сторінки адміністрування категорій
+        async function loadAdminCategoriesPage() {
+            if (!currentUser || currentUser.role !== 'manager') {
+                loadPage('home');
+                return;
+            }
+
+            const html = `
+        <div class="admin-categories-page">
+            <div class="container">
+                <div class="admin-header">
+                    <h1 class="page-title">Управління категоріями</h1>
+                    <button class="btn btn-primary" id="addCategoryBtn">Додати категорію</button>
+                </div>
+                
+                <div id="categoriesTableContainer">
+                    <div class="loading">Завантаження категорій...</div>
+                </div>
+                
+                <div id="categoryModal" class="modal" style="display: none;">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h2 id="categoryModalTitle">Додати категорію</h2>
+                            <button class="close-btn" id="closeCategoryModal">&times;</button>
+                        </div>
+                        
+                        <form class="category-form" id="categoryForm">
+                            <input type="hidden" id="category-id">
+                            
+                            <div class="form-group">
+                                <label for="category-name">Назва</label>
+                                <input type="text" id="category-name" name="name" required>
+                            </div>
+                            
+                            <div class="form-group">
+                                <label for="category-description">Опис</label>
+                                <textarea id="category-description" name="description" rows="4"></textarea>
+                            </div>
+                            
+                            <div class="form-group">
+                                <label for="category-image">URL зображення</label>
+                                <input type="text" id="category-image" name="image">
+                            </div>
+                            
+                            <div class="form-actions">
+                                <button type="button" class="btn btn-secondary" id="cancelCategoryBtn">Скасувати</button>
+                                <button type="submit" class="btn btn-primary" id="saveCategoryBtn">Створити</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+            mainContent.innerHTML = html;
+
+            // Завантажуємо список категорій
+            loadCategoriesList();
+
+            // Додаємо обробники подій для модального вікна категорій
+            const categoryModal = document.getElementById('categoryModal');
+            const addCategoryBtn = document.getElementById('addCategoryBtn');
+            const closeCategoryModal = document.getElementById('closeCategoryModal');
+            const cancelCategoryBtn = document.getElementById('cancelCategoryBtn');
+            const categoryForm = document.getElementById('categoryForm');
+
+            addCategoryBtn.addEventListener('click', () => {
+                resetCategoryForm();
+                document.getElementById('categoryModalTitle').textContent = 'Додати категорію';
+                document.getElementById('saveCategoryBtn').textContent = 'Створити';
+                categoryModal.style.display = 'flex';
+            });
+
+            closeCategoryModal.addEventListener('click', () => {
+                categoryModal.style.display = 'none';
+            });
+
+            cancelCategoryBtn.addEventListener('click', () => {
+                categoryModal.style.display = 'none';
+            });
+
+            // Закриття модального вікна при кліку поза його межами
+            window.addEventListener('click', (e) => {
+                if (e.target === categoryModal) {
+                    categoryModal.style.display = 'none';
+                }
+            });
+
+            // Обробник відправки форми категорії
+            categoryForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+
+                const categoryId = document.getElementById('category-id').value;
+                const name = document.getElementById('category-name').value;
+                const description = document.getElementById('category-description').value;
+                const image = document.getElementById('category-image').value;
+
+                const saveBtn = document.getElementById('saveCategoryBtn');
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Збереження...';
+
+                try {
+                    const method = categoryId ? 'PUT' : 'POST';
+                    const url = categoryId ? `${API_URL}/categories/${categoryId}` : `${API_URL}/categories`;
+
+                    const response = await fetch(url, {
+                        method,
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${token}`
+                        },
+                        body: JSON.stringify({
+                            name,
+                            description,
+                            image
+                        })
+                    });
+
+                    if (!response.ok) {
+                        const data = await response.json();
+                        throw new Error(data.message || 'Помилка при збереженні категорії');
+                    }
+
+                    // Закриваємо модальне вікно і оновлюємо список категорій
+                    categoryModal.style.display = 'none';
+                    loadCategoriesList();
+
+                } catch (error) {
+                    console.error('Помилка при збереженні категорії:', error);
+                    alert(error.message);
+                } finally {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = categoryId ? 'Оновити' : 'Створити';
+                }
+            });
+        }
+
+        // Функція для завантаження списку категорій (для адмін-панелі)
+        async function loadCategoriesList() {
+            const categoriesTableContainer = document.getElementById('categoriesTableContainer');
+
+            try {
+                const response = await fetch(`${API_URL}/categories`);
+
+                if (!response.ok) {
+                    throw new Error('Помилка при завантаженні категорій');
+                }
+
+                const categories = await response.json();
+
+                if (categories.length === 0) {
+                    categoriesTableContainer.innerHTML = '<div class="no-items">Категорії не знайдено</div>';
+                    return;
+                }
+
+                const tableHtml = `
+            <div class="admin-table-container">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Зображення</th>
+                            <th>Назва</th>
+                            <th>Опис</th>
+                            <th>Дії</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${categories.map(category => `
+                            <tr>
+                                <td>${category.id}</td>
+                                <td>
+                                    <img src="${category.image || 'https://via.placeholder.com/50'}" alt="${category.name}" class="table-image">
+                                </td>
+                                <td>${category.name}</td>
+                                <td>${category.description || 'Без опису'}</td>
+                                <td>
+                                    <div class="table-actions">
+                                        <button class="btn btn-sm btn-edit" data-category-id="${category.id}">Редагувати</button>
+                                        <button class="btn btn-sm btn-delete" data-category-id="${category.id}">Видалити</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+                categoriesTableContainer.innerHTML = tableHtml;
+
+                // Додаємо обробники подій для кнопок редагування і видалення
+                document.querySelectorAll('.btn-edit').forEach(button => {
+                    button.addEventListener('click', async (e) => {
+                        const categoryId = e.target.getAttribute('data-category-id');
+                        await loadCategoryForEdit(categoryId);
+                    });
+                });
+
+                document.querySelectorAll('.btn-delete').forEach(button => {
+                    button.addEventListener('click', async (e) => {
+                        const categoryId = e.target.getAttribute('data-category-id');
+                        await deleteCategory(categoryId);
+                    });
+                });
+
+            } catch (error) {
+                console.error('Помилка при завантаженні категорій:', error);
+                categoriesTableContainer.innerHTML = `
+            <div class="error">Помилка при завантаженні категорій: ${error.message}</div>
+        `;
+            }
+        }
+
+        // Функція для завантаження категорії для редагування
+        async function loadCategoryForEdit(categoryId) {
+            try {
+                console.log('Завантаження категорії для редагування, ID:', categoryId);
+
+                // Отримуємо всі категорії та знаходимо потрібну за ID
+                const response = await fetch(`${API_URL}/categories`);
+
+                if (!response.ok) {
+                    throw new Error('Помилка при завантаженні категорій');
+                }
+
+                const categories = await response.json();
+                const category = categories.find(cat => cat.id == categoryId);
+
+                if (!category) {
+                    throw new Error('Категорію не знайдено');
+                }
+
+                console.log('Знайдена категорія для редагування:', category);
+
+                // Заповнюємо форму даними категорії
+                document.getElementById('category-id').value = category.id;
+                document.getElementById('category-name').value = category.name;
+                document.getElementById('category-description').value = category.description || '';
+                document.getElementById('category-image').value = category.image || '';
+
+                document.getElementById('categoryModalTitle').textContent = 'Редагувати категорію';
+                document.getElementById('saveCategoryBtn').textContent = 'Оновити';
+
+                document.getElementById('categoryModal').style.display = 'flex';
+
+            } catch (error) {
+                console.error('Помилка при завантаженні категорії для редагування:', error);
+                alert(error.message);
+            }
+        }
+
+        // Функція для видалення категорії
+        async function deleteCategory(categoryId) {
+            if (!confirm('Ви впевнені, що хочете видалити цю категорію? Усі пов\'язані товари втратять зв\'язок з категорією.')) {
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_URL}/categories/${categoryId}`, {
+                    method: 'DELETE',
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (!response.ok) {
+                    const data = await response.json();
+                    throw new Error(data.message || 'Помилка при видаленні категорії');
+                }
+
+                // Оновлюємо список категорій
+                loadCategoriesList();
+
+            } catch (error) {
+                console.error('Помилка при видаленні категорії:', error);
+                alert(error.message);
+            }
+        }
+
+        // Функція для скидання форми категорії
+        function resetCategoryForm() {
+            document.getElementById('category-id').value = '';
+            document.getElementById('category-name').value = '';
+            document.getElementById('category-description').value = '';
+            document.getElementById('category-image').value = '';
+        }
+
+        // Функція для завантаження сторінки адміністрування користувачів
+        async function loadAdminUsersPage() {
+            if (!currentUser || currentUser.role !== 'manager') {
+                loadPage('home');
+                return;
+            }
+
+            const html = `
+        <div class="admin-users-page">
+            <div class="container">
+                <h1 class="page-title">Управління користувачами</h1>
+                
+                <div id="usersTableContainer">
+                    <div class="loading">Завантаження користувачів...</div>
+                </div>
+            </div>
+        </div>
+    `;
+
+            mainContent.innerHTML = html;
+
+            try {
+                const response = await fetch(`${API_URL}/users`, {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (!response.ok) {
+                    throw new Error('Помилка при завантаженні користувачів');
+                }
+
+                const users = await response.json();
+                const usersTableContainer = document.getElementById('usersTableContainer');
+
+                if (users.length === 0) {
+                    usersTableContainer.innerHTML = '<div class="no-items">Користувачів не знайдено</div>';
+                    return;
+                }
+
+                const tableHtml = `
+            <div class="admin-table-container">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Ім'я</th>
+                            <th>Email</th>
+                            <th>Телефон</th>
+                            <th>Адреса</th>
+                            <th>Дата реєстрації</th>
+                            <th>Дії</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${users.map(user => `
+                            <tr>
+                                <td>${user.id}</td>
+                                <td>${user.name}</td>
+                                <td>${user.email}</td>
+                                <td>${user.phone || 'Не вказано'}</td>
+                                <td>${user.address || 'Не вказано'}</td>
+                                <td>${new Date(user.created_at).toLocaleString('uk-UA')}</td>
+                                <td>
+                                    <div class="table-actions">
+                                        <button class="btn btn-sm btn-delete" data-user-id="${user.id}">Видалити</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+                usersTableContainer.innerHTML = tableHtml;
+
+                // Додаємо обробники подій для кнопок видалення
+                document.querySelectorAll('.btn-delete').forEach(button => {
+                    button.addEventListener('click', async (e) => {
+                        const userId = e.target.getAttribute('data-user-id');
+
+                        if (confirm('Ви впевнені, що хочете видалити цього користувача? Усі пов\'язані замовлення будуть збережені, але стануть анонімними.')) {
+                            try {
+                                const response = await fetch(`${API_URL}/users/${userId}`, {
+                                    method: 'DELETE',
+                                    headers: {
+                                        'Authorization': `Bearer ${token}`
+                                    }
+                                });
+
+                                if (!response.ok) {
+                                    const data = await response.json();
+                                    throw new Error(data.message || 'Помилка при видаленні користувача');
+                                }
+
+                                // Оновлюємо список користувачів
+                                loadAdminUsersPage();
+
+                            } catch (error) {
+                                console.error('Помилка при видаленні користувача:', error);
+                                alert(error.message);
+                            }
+                        }
+                    });
+                });
+
+            } catch (error) {
+                console.error('Помилка при завантаженні користувачів:', error);
+                document.getElementById('usersTableContainer').innerHTML = `
+            <div class="error">Помилка при завантаженні користувачів: ${error.message}</div>
+        `;
+            }
+        }
+        function handleParallax() {
+            // Додаємо обробник прокрутки для всіх сторінок
+            window.addEventListener('scroll', function () {
+                const scrollPosition = window.pageYOffset;
+
+                // Паралакс для фону заголовка
+                const pageTitles = document.querySelectorAll('.page-title');
+                pageTitles.forEach(title => {
+                    title.style.backgroundPosition = `center ${50 + scrollPosition * 0.05}%`;
+                });
+
+                // Паралакс для героя на головній сторінці
+                const hero = document.querySelector('.hero');
+                if (hero) {
+                    hero.style.backgroundPosition = `center ${50 + scrollPosition * 0.1}%`;
+                }
+
+                // Ефект для карток категорій та товарів
+                const cards = document.querySelectorAll('.category-card, .product-card');
+                cards.forEach((card, index) => {
+                    const offset = (scrollPosition - card.offsetTop + window.innerHeight) * 0.02;
+                    const direction = index % 2 === 0 ? 1 : -1;
+
+                    // Застосовуємо легкий зсув для створення "живого" ефекту
+                    if (offset > 0 && offset < 15) {
+                        card.style.transform = `translateY(${-offset * 0.5}px) translateX(${offset * 0.2 * direction}px)`;
+                    }
+                });
+
+                // Ефект паралаксу для контейнерів
+                const containers = document.querySelectorAll('.container');
+                containers.forEach((container, index) => {
+                    if (container.closest('.hero')) return; // Пропускаємо контейнери в герої
+
+                    const containerTop = container.getBoundingClientRect().top;
+                    if (containerTop < window.innerHeight && containerTop > -container.offsetHeight) {
+                        const depth = index % 3 === 0 ? 0.05 : (index % 3 === 1 ? 0.03 : 0.01);
+                        container.style.transform = `translateY(${scrollPosition * depth}px)`;
+                    }
+                });
+            });
+
+            // Ініціалізуємо паралакс для поточного положення прокрутки
+            window.dispatchEvent(new Event('scroll'));
+        }
+
+        // Функція для запуску анімацій при завантаженні сторінки
+        function initPageAnimations() {
+            // Анімація з'явлення контенту
+            const mainContent = document.getElementById('mainContent');
+            if (mainContent) {
+                mainContent.style.opacity = '0';
+                mainContent.style.transform = 'translateY(20px)';
+                mainContent.style.transition = 'opacity 0.5s ease, transform 0.5s ease';
+
+                setTimeout(() => {
+                    mainContent.style.opacity = '1';
+                    mainContent.style.transform = 'translateY(0)';
+                }, 100);
+            }
+
+            // Анімація для заголовків
+            const pageTitles = document.querySelectorAll('.page-title');
+            pageTitles.forEach(title => {
+                title.style.opacity = '0';
+                title.style.transform = 'translateY(-20px)';
+                title.style.transition = 'opacity 0.7s ease, transform 0.7s ease';
+
+                setTimeout(() => {
+                    title.style.opacity = '1';
+                    title.style.transform = 'translateY(0)';
+                }, 200);
+            });
+
+            // Анімація для карток
+            const cards = document.querySelectorAll('.category-card, .product-card');
+            cards.forEach((card, index) => {
+                card.style.opacity = '0';
+                card.style.transform = 'translateY(30px)';
+                card.style.transition = 'opacity 0.5s ease, transform 0.5s ease';
+
+                setTimeout(() => {
+                    card.style.opacity = '1';
+                    card.style.transform = 'translateY(0)';
+                }, 300 + index * 50); // Поступова поява карток
+            });
+        }
+
+        // Модифікуємо функцію loadPage, щоб додати ефекти
+        const originalLoadPage = loadPage;
+        loadPage = function (page) {
+            // Ефект зникнення перед зміною контенту
+            const mainContent = document.getElementById('mainContent');
+            if (mainContent) {
+                mainContent.style.opacity = '0';
+                mainContent.style.transform = 'translateY(20px)';
+
+                setTimeout(() => {
+                    // Викликаємо оригінальну функцію після анімації зникнення
+                    originalLoadPage(page);
+
+                    // Запускаємо ефекти появи для нового контенту
+                    setTimeout(() => {
+                        initPageAnimations();
+                        handleParallax();
+                    }, 100);
+                }, 300);
+            } else {
+                originalLoadPage(page);
+                setTimeout(() => {
+                    initPageAnimations();
+                    handleParallax();
+                }, 100);
+            }
+        };
+
+        // Ініціалізуємо паралакс та анімації при завантаженні сторінки
+        document.addEventListener('DOMContentLoaded', () => {
+            initPageAnimations();
+            handleParallax();
+
+            // Додаємо обробник для адаптивності при зміні розміру вікна
+            window.addEventListener('resize', handleParallax);
+        });
+    </script>
+</body>
+</html>
+
